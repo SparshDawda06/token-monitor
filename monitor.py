@@ -186,7 +186,7 @@ def render_dashboard():
     
     # Header
     console.print(Panel.fit(
-        "[bold cyan]🔍 Token Monitor & Workspace Dashboard[/bold cyan]\n"
+        "[bold cyan]Token Monitor & Workspace Dashboard[/bold cyan]\n"
         f"[dim]{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}[/dim]",
         border_style="cyan"
     ))
@@ -196,26 +196,26 @@ def render_dashboard():
     prog = get_transcription_progress()
     status = get_system_status()
     
-    console.print("[bold]📊 Transcription Progress[/bold]")
+    console.print("[bold]Transcription Progress[/bold]")
     progress_bar = create_progress_bar(prog['done'], prog['total'])
     console.print(f"  {progress_bar}")
     console.print(f"  [dim]{prog['done']} / {prog['total']} reels completed[/dim]")
     console.print()
     
     # System status
-    console.print("[bold]🔧 System Status[/bold]")
+    console.print("[bold]System Status[/bold]")
     status_table = Table(show_header=False, box=None)
-    status_table.add_row("Runner", "[green]● RUNNING[/green]" if status['runner_alive'] else "[red]● STOPPED[/red]")
-    status_table.add_row("Forge (qwen4)", "[green]● HEALTHY[/green]" if status['forge_healthy'] else "[red]● DOWN[/red]")
-    status_table.add_row("Instagram Session", "[green]● VALID[/green]")
-    status_table.add_row("OpenRouter API", "[green]● VALID[/green]")
-    status_table.add_row("GitHub Token", "[green]● VALID[/green]")
+    status_table.add_row("Runner", "[green][RUNNING][/green]" if status['runner_alive'] else "[red][STOPPED][/red]")
+    status_table.add_row("Forge (qwen4)", "[green][HEALTHY][/green]" if status['forge_healthy'] else "[red][DOWN][/red]")
+    status_table.add_row("Instagram Session", "[green][VALID][/green]")
+    status_table.add_row("OpenRouter API", "[green][VALID][/green]")
+    status_table.add_row("GitHub Token", "[green][VALID][/green]")
     console.print(status_table)
     console.print()
     
     # OpenRouter token usage
     or_status = check_openrouter_usage()
-    console.print("[bold]🌐 OpenRouter Token Usage[/bold]")
+    console.print("[bold]OpenRouter Token Usage[/bold]")
     if or_status['status'] == 'VALID':
         usage = or_status.get('usage', 0)
         limit = or_status.get('limit')
@@ -225,12 +225,12 @@ def render_dashboard():
             bar = '█' * int(percent / 5) + '░' * (20 - int(percent / 5))
             console.print(f"  [bold]{bar}[/bold] {percent:.1f}% of limit")
     else:
-        console.print(f"  Status: [red]✗ {or_status['status']}[/red]")
+        console.print(f"  Status: [red][FAIL] {or_status['status']}[/red]")
     console.print()
     
     # Local LLM context breakdown
     llm_status = check_local_llm_context()
-    console.print("[bold]🧠 Local LLM Context (forge/qwen4)[/bold]")
+    console.print("[bold]Local LLM Context (forge/qwen4)[/bold]")
     if llm_status['status'] == 'HEALTHY':
         console.print(f"  Context Window: {llm_status['context_window']:,} tokens | Max Output: {llm_status['max_tokens']:,} tokens")
         console.print("\n  [bold]Context Breakdown (estimated per analysis call):[/bold]")
@@ -241,12 +241,12 @@ def render_dashboard():
                 console.print(f"    {key:20s} {bar:20s} ~{value:,} tokens")
         console.print(f"    {'TOTAL':20s} {'':20s} ~{breakdown['total']:,} tokens")
     else:
-        console.print(f"  Status: [red]✗ {llm_status['status']}[/red]")
+        console.print(f"  Status: [red][FAIL] {llm_status['status']}[/red]")
     console.print()
     
     # Recent token usage from log
     if TOKEN_LOG:
-        console.print("[bold]📈 Recent API Calls (last 10)[/bold]")
+        console.print("[bold]Recent API Calls (last 10)[/bold]")
         table = Table(show_header=True, header_style="bold")
         table.add_column("Time", style="dim")
         table.add_column("Prompt", justify="right")
@@ -274,7 +274,7 @@ def render_dashboard():
         console.print()
     
     # Activity heatmap
-    console.print("[bold]🗓️  Activity Heatmap (last 7 days)[/bold]")
+    console.print("[bold]Activity Heatmap (last 7 days)[/bold]")
     heatmap = create_heatmap()
     for i, row in enumerate(heatmap):
         day_label = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]
@@ -293,12 +293,12 @@ def render_dashboard():
     
     # Recent transcription activity
     if prog['recent']:
-        console.print("[bold]📝 Recent Transcription Activity[/bold]")
+        console.print("[bold]Recent Transcription Activity[/bold]")
         for line in prog['recent'][-5:]:
             if 'transcribed+analyzed' in line:
-                console.print(f"  [green]✓[/green] {line}")
+                console.print(f"  [green]OK[/green] {line}")
             else:
-                console.print(f"  [red]✗[/red] {line}")
+                console.print(f"  [red]FAIL[/red] {line}")
         console.print()
     
     console.print("[dim]Press Ctrl+C to exit | Refreshing every 30s in watch mode[/dim]")
@@ -331,7 +331,7 @@ def track_mode():
         data = r.json()
         entry = track_openrouter_call(str(payload), data)
         
-        console.print(f"[green]✓ Call completed in {elapsed:.2f}s[/green]\n")
+        console.print(f"[green][OK] Call completed in {elapsed:.2f}s[/green]\n")
         console.print(f"Prompt tokens: {entry['prompt_tokens']}")
         console.print(f"Completion tokens: {entry['completion_tokens']}")
         console.print(f"Total tokens: {entry['total_tokens']}")
@@ -339,7 +339,7 @@ def track_mode():
         console.print(f"Cost: ${entry.get('cost', 0):.4f}")
         console.print(f"\nResponse: {data['choices'][0]['message']['content'][:200]}")
     else:
-        console.print(f"[red]✗ Error: HTTP {r.status_code}[/red]")
+        console.print(f"[red][FAIL] Error: HTTP {r.status_code}[/red]")
         console.print(r.text[:200])
 
 if __name__ == '__main__':
