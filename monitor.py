@@ -9,14 +9,16 @@ Usage:
 
 import time
 import httpx
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from textual.app import App, ComposeResult
-from textual.containers import Container, Horizontal, Vertical
-from textual.widgets import Header, Footer, Static, RichLog
+from textual.containers import Container, Horizontal, Vertical, Grid
+from textual.widgets import Header, Footer, Static, RichLog, Button
 from textual.reactive import reactive
+from textual.message import Message
 from rich.text import Text
 from rich.panel import Panel
+from rich.table import Table
 
 LOCAL_LLM_URL = "http://127.0.0.1:8765/v1"
 LOCAL_LLM_MODEL = "qwen4"
