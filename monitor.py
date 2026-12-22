@@ -5,12 +5,14 @@ Built with Textual for a proper terminal UI.
 
 Usage:
     python3 monitor.py
+
+The speed test makes the model write about 100 tokens, so it runs once at the start
+and again only when you press "r".
 """
 
+import os
 import time
 import httpx
-from datetime import datetime, timedelta
-from pathlib import Path
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, Grid
 from textual.widgets import Header, Footer, Static, RichLog, Button
@@ -20,8 +22,10 @@ from rich.text import Text
 from rich.panel import Panel
 from rich.table import Table
 
-LOCAL_LLM_URL = "http://127.0.0.1:8765/v1"
-LOCAL_LLM_MODEL = "qwen4"
+from common import build_heatmap, day_labels, load_activity
+
+LOCAL_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:8765/v1")
+LOCAL_LLM_MODEL = os.environ.get("LOCAL_LLM_MODEL", "qwen4")
 CONTEXT_WINDOW = 131072
 
 # OpenRouter for analysis (no local model for reels)
@@ -68,44 +72,19 @@ def get_context_breakdown():
 
 
 def get_heatmap_data():
-    """Get activity heatmap from DB."""
-    import sys
-    sys.path.insert(0, "/home/sparsh/instagram-reels-mcp")
-    try:
-        from instagram_reels_mcp.db import get_db_connection, init_db
-        init_db()
-        conn = get_db_connection()
-        rows = conn.execute(
-            'SELECT analyzed_at FROM reels WHERE status = "analyzed" AND analyzed_at IS NOT NULL'
-        ).fetchall()
-        conn.close()
-
-        heatmap = [[0] * 24 for _ in range(7)]
-        now = datetime.now()
-        for row in rows:
-            if row[0]:
-                try:
-                    ts_str = row[0].replace("T", " ").split("+")[0].split(".")[0]
-                    ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
-                    days_ago = (now - ts).days
-                    if 0 <= days_ago < 7:
-                        heatmap[6 - days_ago][ts.hour] += 1
-                except Exception:
-                    pass
-        return heatmap
-    except Exception:
-        return [[0] * 24 for _ in range(7)]
+    """Activity for the last 7 days, from the reels database."""
+    return build_heatmap(load_activity())
 
 
 def render_heatmap(heatmap):
     """Render the heatmap as a styled string."""
-    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    days = day_labels()
     hours = list(range(24))
 
     # Color blocks based on activity level
     def color_block(val):
         if val == 0:
-            return "  "
+            return " "
         elif val <= 2:
             return "[dim].[/dim]"
         elif val <= 5:
@@ -115,10 +94,10 @@ def render_heatmap(heatmap):
         elif val <= 20:
             return "[bright_green]*[/bright_green]"
         else:
-            return "[bold red]# [/bold red]"
+            return "[bold red]#[/bold red]"
 
     # Header
-    header = "     " + "".join(f"{h:2d}" for h in hours[::2])
+    header = "    " + "".join(f"{h:<2d}" for h in hours[::2])
     lines = [f"[bold]{header}[/bold]"]
 
     for i, row in enumerate(heatmap):
@@ -219,17 +198,25 @@ class TokenMonitorApp(App):
         with Vertical(id="heatmap-panel"):
             yield Static("Activity Heatmap (last 7 days)", id="heatmap-title")
             yield Static("Loading...", id="heatmap-display")
-        yield Static("Press 'q' to quit, 'r' to refresh", id="status-bar")
+        yield Static("Press 'q' to quit, 'r' to refresh and measure speed again", id="status-bar")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.update_all()
-        self.set_interval(5.0, self.update_all)
+        self.update_panels()
+        self.set_interval(30.0, self.update_panels)
+        self.measure_speed()
 
-    def update_all(self) -> None:
-        """Update all displays."""
-        # TPS
-        self.tps_data = get_tps()
+    def measure_speed(self) -> None:
+        """Run the speed test off the UI thread, so the screen stays responsive."""
+        self.query_one("#tps-display", Static).update("Measuring...")
+        self.run_worker(self._measure_speed, thread=True, exclusive=True)
+
+    def _measure_speed(self) -> None:
+        result = get_tps()
+        self.call_from_thread(self.show_speed, result)
+
+    def show_speed(self, result) -> None:
+        self.tps_data = result
         tps_display = self.query_one("#tps-display", Static)
         tps_details = self.query_one("#tps-details", Static)
         if self.tps_data:
@@ -243,6 +230,8 @@ class TokenMonitorApp(App):
             tps_display.update("[red]OFFLINE[/red]")
             tps_details.update("Could not reach local model")
 
+    def update_panels(self) -> None:
+        """Update the panels that cost nothing to refresh."""
         # Context
         self.context_data = get_context_breakdown()
         context_display = self.query_one("#context-display", Static)
@@ -254,7 +243,8 @@ class TokenMonitorApp(App):
         heatmap_display.update(render_heatmap(self.heatmap_data))
 
     def action_refresh(self) -> None:
-        self.update_all()
+        self.update_panels()
+        self.measure_speed()
 
 
 if __name__ == "__main__":

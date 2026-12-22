@@ -16,8 +16,10 @@ from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
 
+from common import DONE_FILE, REELS_DIR, count_lines, openrouter_key_info
+
 # Load environment
-load_dotenv('/home/sparsh/instagram-reels-mcp/.env')
+load_dotenv(REELS_DIR / '.env')
 
 INSTAGRAM_SESSION_ID = os.environ.get('INSTAGRAM_SESSION_ID', '')
 OPENROUTER_API_KEY = os.environ.get('OPENROUTER_API_KEY', '')
@@ -56,7 +58,7 @@ def check_openrouter():
         r = httpx.get('https://openrouter.ai/api/v1/auth/key', headers=headers, timeout=10)
         
         if r.status_code == 200:
-            data = r.json()
+            data = openrouter_key_info(r.json())
             return {
                 'status': 'VALID',
                 'detail': f"Key: {data.get('label', 'unknown')}",
@@ -99,13 +101,12 @@ def check_github_token():
 
 def check_transcription_progress():
     """Check transcription runner progress."""
-    done_file = Path('/home/sparsh/.cache/instagram_reels_mcp/locally_transcribed.txt')
     log_file = Path('/tmp/transcribe_all.log')
     
-    if not done_file.exists():
+    if not DONE_FILE.exists():
         return {'status': 'NOT_STARTED', 'detail': 'No transcription done yet'}
     
-    done_count = len(done_file.read_text().strip().split('\n'))
+    done_count = count_lines(DONE_FILE)
     total = 543
     
     # Check if runner is alive

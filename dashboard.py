@@ -20,18 +20,15 @@ from rich.progress import Progress, BarColumn, TextColumn
 from rich.layout import Layout
 from rich.text import Text
 
+from common import DONE_FILE, build_heatmap, count_lines, day_labels, load_activity
+
 console = Console()
 
 def get_transcription_progress():
     """Get transcription progress data."""
-    done_file = Path('/home/sparsh/.cache/instagram_reels_mcp/locally_transcribed.txt')
     log_file = Path('/tmp/transcribe_all.log')
     
-    if not done_file.exists():
-        return {'done': 0, 'total': 543, 'recent': []}
-    
-    done_codes = done_file.read_text().strip().split('\n')
-    done_count = len(done_codes)
+    done_count = count_lines(DONE_FILE)
     
     # Get recent log entries
     recent = []
@@ -69,36 +66,8 @@ def create_progress_bar(done, total, width=40):
     return f'{bar} {percent:.1f}%'
 
 def create_heatmap():
-    """Create a heatmap of transcription activity based on actual timestamps."""
-    import sys
-    sys.path.insert(0, '/home/sparsh/instagram-reels-mcp')
-    from instagram_reels_mcp.db import get_db_connection, init_db
-    from datetime import datetime, timedelta
-    
-    init_db()
-    conn = get_db_connection()
-    
-    # Get all analyzed reels with timestamps
-    rows = conn.execute('SELECT analyzed_at FROM reels WHERE status = "analyzed" AND analyzed_at IS NOT NULL').fetchall()
-    
-    # Build a 7-day x 24-hour grid
-    heatmap = [[0] * 24 for _ in range(7)]
-    
-    now = datetime.now()
-    for row in rows:
-        if row[0]:
-            try:
-                # Parse ISO timestamp with timezone
-                ts_str = row[0].replace('T', ' ').split('+')[0].split('.')[0]
-                ts = datetime.strptime(ts_str, '%Y-%m-%d %H:%M:%S')
-                days_ago = (now - ts).days
-                if 0 <= days_ago < 7:
-                    hour = ts.hour
-                    heatmap[6 - days_ago][hour] += 1  # Reverse so most recent is at bottom
-            except Exception as e:
-                pass  # Skip malformed timestamps
-    
-    return heatmap
+    """Transcription activity for the last 7 days, based on actual timestamps."""
+    return build_heatmap(load_activity())
 
 def render_dashboard():
     """Render the full dashboard."""
@@ -128,9 +97,6 @@ def render_dashboard():
     status_table = Table(show_header=False, box=None)
     status_table.add_row("Runner", "[green]● RUNNING[/green]" if status['runner_alive'] else "[red]● STOPPED[/red]")
     status_table.add_row("Forge (qwen4)", "[green]● HEALTHY[/green]" if status['forge_healthy'] else "[red]● DOWN[/red]")
-    status_table.add_row("Instagram Session", "[green]● VALID[/green]")
-    status_table.add_row("OpenRouter API", "[green]● VALID[/green]")
-    status_table.add_row("GitHub Token", "[green]● VALID[/green]")
     
     console.print(status_table)
     console.print()
@@ -148,8 +114,7 @@ def render_dashboard():
     # Heatmap (real data from DB)
     console.print("[bold]🗓️  Activity Heatmap (last 7 days)[/bold]")
     heatmap = create_heatmap()
-    for i, row in enumerate(heatmap):
-        day_label = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]
+    for day_label, row in zip(day_labels(), heatmap):
         row_str = f'{day_label:3s} '
         for cell in row:
             if cell == 0:

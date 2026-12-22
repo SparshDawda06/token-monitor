@@ -16,6 +16,8 @@ import httpx
 from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
+
+from common import DONE_FILE, REELS_DIR, count_lines, openrouter_key_info
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
@@ -26,7 +28,7 @@ from rich.text import Text
 console = Console()
 
 # Load environment
-load_dotenv('/home/sparsh/instagram-reels-mcp/.env')
+load_dotenv(REELS_DIR / '.env')
 
 OPENROUTER_API_KEY = os.environ.get('OPENROUTER_API_KEY', '')
 LOCAL_LLM_URL = os.environ.get('LOCAL_LLM_URL', 'http://127.0.0.1:8765/v1')
@@ -57,7 +59,7 @@ def check_openrouter_usage():
         r = httpx.get('https://openrouter.ai/api/v1/auth/key', headers=headers, timeout=10)
         
         if r.status_code == 200:
-            data = r.json()
+            data = openrouter_key_info(r.json())
             return {
                 'status': 'VALID',
                 'usage': data.get('usage', 0),
@@ -206,9 +208,8 @@ def render_token_dashboard():
         console.print()
     
     # Transcription progress
-    done_file = Path('/home/sparsh/.cache/instagram_reels_mcp/locally_transcribed.txt')
-    if done_file.exists():
-        done_count = len(done_file.read_text().strip().split('\n'))
+    if DONE_FILE.exists():
+        done_count = count_lines(DONE_FILE)
         console.print(f"[bold]📝 Transcription:[/bold] {done_count} / 543 reels completed")
         console.print()
     
