@@ -20,3 +20,9 @@ with tempfile.TemporaryDirectory() as d:
     open(p, "w").write(a + a[:20]); assert f.read() == 10                                  # a half-written line waits
     open(p, "w").write(a + json.dumps(R("b", "a", role="user", content="x" * 4)) + "\n"); assert f.read() == 11
 print("context counter ok")
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(d + "/sessions/a"); os.makedirs(d + "/state"); p = d + "/sessions/a/x.jsonl"
+    open(p, "w").write(json.dumps(R("a", None, role="user", content="x" * 40)) + "\n"); f = File(p); assert f.read() == 10
+    note = f"{d}/state/live-{os.getpid()}"; open(note, "w").write(json.dumps({"file": p, "tokens": 77})); assert f.read() == 77      # the answer being written counts
+    os.rename(note, d + "/state/live-999999999"); assert f.read() == 10                                                             # a note of a closed program does not
+print("live size ok")

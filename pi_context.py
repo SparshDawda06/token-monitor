@@ -76,6 +76,20 @@ class Meter:
             self.at[r["id"]] = now
 
 
+def live(path):
+    """The size while an answer is being written, from the note My Qwen keeps beside its chats, or 0."""
+    try:
+        for name in os.listdir(state := os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(str(path)))), "state")):
+            if name.startswith("live-") and os.path.exists("/proc/" + name[5:]):
+                with open(os.path.join(state, name)) as f:
+                    d = json.load(f)
+                if d.get("file") == str(path):
+                    return int(d["tokens"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return 0
+
+
 class File:
     """The size of one chat file. Reads only what was added since the last look."""
 
@@ -83,6 +97,11 @@ class File:
         self.path, self.pos, self.meter = str(path), 0, Meter()
 
     def read(self):
+        done = self._read()
+        now = live(self.path)
+        return max(done or 0, now) if now else done
+
+    def _read(self):
         try:
             if os.path.getsize(self.path) < self.pos:
                 self.pos, self.meter = 0, Meter()
