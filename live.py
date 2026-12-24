@@ -470,6 +470,9 @@ def p_speed(s, x, y, w, h, live, hist, now):
     if h >= 9:
         s.put(tx, y + 4, f"average  {sum(act) / len(act) if act else 0:6.0f}", "d", width=x + w - 1 - tx)
         s.put(tx, y + 5, f"highest  {max(act, default=0):6.0f}", "d", width=x + w - 1 - tx)
+    if h >= 10:
+        total = live.get("total_read", 0) + live.get("total_written", 0)
+        s.put(tx, y + 6, f"total    {compact(total):>7}", "b", width=x + w - 1 - tx)
     # one column = one fixed slice of time, so the chart shifts by whole columns and never shimmers
     ch = 2 if h >= 9 else max(1, h - 5)
     top = step_scale(max(act, default=0))
@@ -513,7 +516,7 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
     row("In the queue", f"{live['queue']} waiting" if live["queue"] else "nobody waiting")
     row("Graphics", f"{gpu['used'] / K:.1f} of {gpu['total'] / K:.1f} GB  {gpu['temp']:.0f}°C  {gpu['power']:3.0f} W" if gpu else "-")
     row("Memory", f"{ram['used']:.0f} of {ram['total']:.0f} GB" if ram else "-")
-    row("Since start", (f"{compact(live['total_read'])} read, " if live["total_read"] else "") + f"{compact(live['total_written'])} written")
+    row("Since start", (f"{compact(live['total_read'])} read, " if live["total_read"] else "") + f"{compact(live['total_written'])} written = {compact(live['total_read'] + live['total_written'])}")
     s.put(lx, y + 1, "Context", "d")
     hbar(s, vx, y + 1, bar, used)
     s.put(vx + bar, y + 1, tail)
@@ -565,6 +568,9 @@ def p_week(s, x, y, w, h, usage, now):
     with usage.lock:
         hrs = {k: v for k, v in usage.hours.items() if (n.date() - k[0]).days < 7}
     mx = max((b.total for b in hrs.values()), default=1)
+    total = sum(b.total for b in hrs.values())
+    if w >= 30:
+        s.put(x + w - 13, y + 1, f"7d {compact(total):>8}", "b")
     for hr in range(0, 24, 3):
         s.put(x0 + hr * step, y + 1, f"{hr:02d}", "b" if hr == n.hour else "d")
     if n.hour % 3:                       # a ▼ over the current hour; skipped where a label already sits
@@ -592,7 +598,7 @@ def p_days(s, x, y, w, h, usage, now):
         return sum(days[d].total for d in (today - timedelta(days=i) for i in range(n)) if d in days)
 
     s.box(x, y, w, h, "Tokens a day")
-    note = [f"today    {compact(total(1)):>7}", f"7 days   {compact(total(7)):>7}", f"30 days  {compact(total(30)):>7}"]
+    note = [f"today    {compact(total(1)):>7}", f"7 days   {compact(total(7)):>7}", f"30 days  {compact(total(30)):>7}", f"60 days  {compact(total(60)):>7}"]
     nx = x + w - 19
     for i, t in enumerate(note[:h - 2]):
         s.put(nx, y + 1 + i, t, "b" if i == 0 else "")
@@ -618,6 +624,9 @@ def p_year(s, x, y, w, h, usage, now):
     step = min(3, (w - 9) // weeks)
     first = today - timedelta(days=today.weekday() + 7 * (weeks - 1))      # weeks start on Monday
     mx = max((b.total for d, b in days.items() if d >= first), default=1)
+    total = sum(b.total for d, b in days.items() if d >= first and d <= today)
+    if w >= 30:
+        s.put(x + w - 13, y + 1, f"year {compact(total):>8}", "b")
     free = 0
     for wk in range(weeks):
         cx = x + 7 + wk * step
@@ -897,14 +906,17 @@ def main():
         signal.signal(sig, lambda *_: sys.exit(0))
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1003h\x1b[?1006h\x1b[2J")
     sys.stdout.flush()
-    size, prev, buf, agent, next_data = None, [], b"", None, 0.0
+    size, prev, buf, agent, agent_at, next_data = None, [], b"", None, 0.0, 0.0
     try:
         while True:
             now_size = os.get_terminal_size(sys.stdout.fileno())
             if now_size != size:
                 size, prev = now_size, []
                 sys.stdout.write("\x1b[2J")
-                agent = start_agent(agent, size.columns, size.lines)
+                agent, agent_at = start_agent(agent, size.columns, size.lines), time.time()
+            elif agent and agent.poll() is not None and time.time() - agent_at > 15:      # the link to the Mac dropped
+                MOUSE["x"] = MOUSE["y"] = -1
+                agent, agent_at = start_agent(None, size.columns, size.lines), time.time()
             rows = build(live, usage, size.columns, size.lines, chooser, (MOUSE["x"], MOUSE["y"])).rows()
             paint(rows, prev, sys.stdout)
             prev = rows
