@@ -21,7 +21,7 @@ def label(pid, port):
     if re.match(r"(\S*/)?forge\b|\S*python\S* \S*/forge run", args):
         return "code review"
     if "Orchistrator/orch.py run" in args:
-        return "Orchistrator"
+        return "Chat watcher"
     if re.match(r"(\S*node )?(\S*/)?pi( |$)", args):
         return f"My Qwen in {place}" if mine else f"Pi in {place}"
     return {"learn.py": "night learning", "keep.py": "document update", "weekly.py": "reel picks", "forge-mcp": "a Claude chat"}.get(next((k for k in ("learn.py", "keep.py", "weekly.py", "forge-mcp") if k in args), ""), os.path.basename(args.split(" ")[0]))
@@ -43,7 +43,7 @@ def parse(text):
 
 
 def users(name=label):
-    """["Pi in ~", "Orchistrator"], each once. The gateway's own link to the router is only named when it asks for itself."""
+    """["Pi in ~", "Chat watcher"], each once. The gateway's own link to the router is only named when it asks for itself."""
     try:
         t = subprocess.run(["ss", "-tnpiH", "state", "established", "( dport = :8765 or dport = :11436 )"], capture_output=True, text=True, timeout=2).stdout
     except (OSError, subprocess.TimeoutExpired):
