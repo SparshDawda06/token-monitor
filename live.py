@@ -773,6 +773,29 @@ def waiting():
     return _WAIT["n"]
 
 
+try:
+    import who
+except ImportError:          # the monitor also works on its own
+    who = None
+_WHO = {"at": 0.0, "names": []}
+LINKS = {"o": "screen", "p": "qwen", "m": "mac"}      # other parts of orch, when the monitor was opened from there
+
+
+def used_by():
+    if who and time.time() - _WHO["at"] > 1:
+        _WHO.update(at=time.time(), names=who.users())
+    return _WHO["names"]
+
+
+def go(key):
+    """Leaves a note for the orch home page, which opens that part next."""
+    path = os.environ.get("ORCH_HOME")
+    if key in LINKS and path:
+        Path(path).write_text(LINKS[key])
+        return True
+    return False
+
+
 def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     now = now or time.time()
     d, hist, gpu, ram, prog, engine, ctx_max = live.snapshot()
@@ -787,10 +810,14 @@ def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     if fresh:
         s.put(1, h - 1, ("… " if prog["state"] == "working" else "") + prog.get("step", ""), "b", width=w - 2)
     else:
-        keys = "e  engine and context     q  quit     point at a tile for details"
+        keys = "e engine   o Orchistrator   p My Qwen   m Mac   q back" if os.environ.get("ORCH_HOME") else "e  engine and context     q  quit     point at a tile for details"
         s.put(1, h - 1, keys[:w - 2], "d")
         wait = waiting()
         note = f"Orchistrator: {wait} waiting for you" if wait else ""
+        names = ", ".join(used_by())
+        for more in ([f"Qwen is working for {names}"] if names else []):
+            both = f"{more}   {note}".strip()
+            note = both if len(keys) + len(both) + 6 <= w else more if len(keys) + len(more) + 6 <= w else note
         if note and len(keys) + len(note) + 6 <= w:
             s.put(w - 1 - len(note), h - 1, note, "")
     y, room = 1, h - 2
@@ -956,6 +983,8 @@ def main():
                         if chooser.open:
                             chooser.key(k)
                         elif k == "q":
+                            return
+                        elif go(k):
                             return
                         elif k == "e":
                             chooser.show()
