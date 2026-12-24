@@ -18,6 +18,7 @@ import os
 import re
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import termios
@@ -756,6 +757,22 @@ class Chooser:
 
 # ------------------------------------------------------------------- frame ----
 
+_WAIT = {"at": 0.0, "n": 0}
+
+
+def waiting():
+    """How many messages wait for approval in Orchistrator. Read only, looked up every 5 seconds."""
+    if time.time() - _WAIT["at"] > 5:
+        _WAIT["at"] = time.time()
+        try:
+            c = sqlite3.connect(f"file:{ORCH_DB}?mode=ro", uri=True, timeout=0.2)
+            _WAIT["n"] = c.execute("SELECT count(*) FROM actions WHERE state='pending'").fetchone()[0]
+            c.close()
+        except sqlite3.Error:
+            _WAIT["n"] = 0
+    return _WAIT["n"]
+
+
 def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     now = now or time.time()
     d, hist, gpu, ram, prog, engine, ctx_max = live.snapshot()
@@ -770,7 +787,12 @@ def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     if fresh:
         s.put(1, h - 1, ("… " if prog["state"] == "working" else "") + prog.get("step", ""), "b", width=w - 2)
     else:
-        s.put(1, h - 1, "e  engine and context     q  quit     point at a tile for details"[:w - 2], "d")
+        keys = "e  engine and context     q  quit     point at a tile for details"
+        s.put(1, h - 1, keys[:w - 2], "d")
+        wait = waiting()
+        note = f"Orchistrator: {wait} waiting for you" if wait else ""
+        if note and len(keys) + len(note) + 6 <= w:
+            s.put(w - 1 - len(note), h - 1, note, "")
     y, room = 1, h - 2
     if w >= 96:
         half = w // 2
@@ -855,6 +877,7 @@ def parse_input(buf):
     return keys, buf[pos:]
 
 
+ORCH_DB = Path.home() / "Orchistrator/state.db"
 POINTER_HELPER = Path.home() / ".config/token-monitor/pointer-helper.json"
 
 
