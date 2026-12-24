@@ -70,3 +70,74 @@ sp=importlib.util.spec_from_file_location("mouse_agent",__import__("os").path.jo
 g=(-1502.0,70.0,12.0,24.0)      # measured in a real Terminal window: 12 x 24 cells, text starting 10 and 5 points inside
 assert [M.cell_at(x,y,g,122,37) for x,y in((-1502,70),(-1496,82),(-1490.1,93.9),(-1490,94),(-62,934),(-1503,70),(-1502,69),(-38,934),(-1502,958))]==[(0,0),(0,0),(0,0),(1,1),(120,36),(-1,-1),(-1,-1),(-1,-1),(-1,-1)]
 print("pointer cells ok")
+
+# 5. repairs: engine figures, zeros at rest, graphics and memory apart, switch while running, token units, names
+import os, json, tempfile, subprocess as SP
+from pathlib import Path
+def tips(s): return [t for *_, t, m in s.hot if isinstance(t, list)]
+# 5a. a figure an engine does not report is never shown from another engine; a reported zero stays zero
+old=dict(L.Live.FIELDS, total_read=9e6, total_cached=8e6, total_written=1e5, written=1200, reused=84000, state="idle")
+new=dict(L.Live.FIELDS, total_read=None, total_cached=None, total_written=5, written=0, reused=0, state="idle")
+r=L.keep_last(dict(new), old, same_engine=False); assert r["total_read"] is None and r["total_cached"] is None and r["total_written"]==5
+assert r["written"]==0 and r["reused"]==0, "a reported zero at rest must stay zero"
+r=L.keep_last(dict(new, total_written=None), old, same_engine=True); assert r["total_written"]==1e5 and r["total_read"]==9e6, "same engine: keep own last total"
+r=L.keep_last(dict(L.Live.FIELDS, state="idle", written=None, ctx=None, prompt=None, done=None), old, True)
+assert r["written"]==1200 and r["ctx"]==0 and r["prompt"]==0, "not reported at rest: keep the latest answer's figure"
+r=L.keep_last(dict(L.Live.FIELDS, state="writing", written=None), old, True); assert r["written"]==0, "not reported while writing: 0, not an old answer"
+print("engine figures ok")
+# 5b. extensa does not report reads: no "0% remembered" line, and no read figure in Since start
+l=mk(); l.engine="extensa"; l.d.update(total_read=None, total_cached=8e6)
+s=L.build(l,u,122,37); txt=["".join(q) for q in s.ch]; t=tips(s)
+assert not any("remembered" in " ".join(x) for x in t), t
+since=[q for q in txt if "Since start" in q]; assert since and "written" in since[0] and "read" not in since[0].split("Since start")[1], since
+l.d.update(total_read=0, total_cached=0)
+assert not any("remembered" in " ".join(x) for x in tips(L.build(l,u,122,37))), "0 read gives no percentage either"
+since0=[q for q in ("".join(q) for q in L.build(l,u,122,37).ch) if "Since start" in q]
+assert since0 and "0 read" in since0[0], ("a reported zero must stay on screen", since0)
+print("since start ok")
+# 5c. the context fill is written in one unit, so 522 cannot read as more than 512k
+assert L.fill(522)=="0.5k" and L.fill(512*1024)=="512k" and L.fill(1024*1024)=="1.0M" and L.fill(300*1024)=="300k"
+l=mk(); l.d.update(ctx=522, prompt=522, done=522, state="idle"); l.ctx_max=512*1024
+txt="\n".join("".join(q) for q in L.build(l,u,122,37).ch)
+assert "0.5k / 512k" in txt and "522 / 512k" not in txt and " 522 / " not in txt
+print("token units ok")
+# 5d. graphics card fails: memory still shows; memory fails: graphics keeps its last value
+l=mk(); l.gpu={}; real=SP.run
+def boom(*a,**k): raise OSError("no nvidia-smi")
+SP.run=boom
+try: l.ram={}; L.Live._sample(l)
+finally: SP.run=real
+assert l.ram.get("total",0)>0 and l.gpu=={}, "memory must be read when the graphics card is not"
+txt="\n".join("".join(q) for q in L.build(l,u,122,37).ch); assert "Memory" in txt and " GB" in txt
+g0=dict(used=1.0,total=2.0,temp=3.0,power=4.0,util=5.0); l.gpu=dict(g0); SP.run=boom
+try: L.Live._sample(l)
+finally: SP.run=real
+assert l.gpu==g0, "a failed graphics read keeps the last good value"
+print("graphics and memory apart ok")
+# 5e. y while a switch runs says so and does not start a second one
+calls=[]; pr=L.PROGRESS; popen=SP.Popen
+class FakePopen:
+    def __init__(self,*a,**k): calls.append(a)
+SP.Popen=FakePopen
+tmp=tempfile.mkdtemp(); L.PROGRESS=Path_=__import__("pathlib").Path(tmp)/"progress.json"
+try:
+    e=dict(name="Test engine",contexts=[262144,524288],new=(10,100),full={},note="a note")
+    def chooser():
+        c=L.Chooser(); c.engines=[("basalt",e)]; c.cur=("",0); c.row=0; c.col=0; c.open=True; return c
+    Path_.write_text(json.dumps({"state":"working","pid":os.getpid()}))
+    c=chooser(); c.key("enter"); assert c.ask; c.key("y")
+    assert calls==[] and c.open, "a running switch must not start another"
+    assert any("already running" in "".join(r) for r in L.build(mk(),u,122,37,c).rows()), "the box must say why"
+    Path_.write_text(json.dumps({"state":"done","pid":os.getpid()}))
+    c=chooser(); c.key("enter"); c.key("y"); assert len(calls)==1 and not c.open and "set" in calls[0][0], calls
+finally:
+    SP.Popen=popen; L.PROGRESS=pr
+print("switch while running ok")
+# 5f. the chat programs' folder is found by its files, and no project name is written in the code
+home=tempfile.mkdtemp(); os.makedirs(os.path.join(home,"chatapp","qwen")); open(os.path.join(home,"chatapp","state.db"),"w").close(); os.makedirs(os.path.join(home,"other"))
+old_home=os.environ.get("HOME"); os.environ["HOME"]=home
+try: assert __import__("who").app_home()==Path(home)/"chatapp"
+finally: os.environ["HOME"]=old_home
+src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"live.py")).read()+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"who.py")).read()
+assert "/home/" not in src and "/Users/" not in src and os.path.basename(os.path.expanduser("~")) not in src  # no fixed home or user name
+print("names ok")

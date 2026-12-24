@@ -1,6 +1,20 @@
 """Who is using the local model right now. Reads only which programs hold an open request; never what they ask."""
 import os, re, subprocess, sys
+from pathlib import Path
 PORTS = (8765, 11436)      # the gateway and the model router
+
+
+def app_home():
+    """The folder of the chat programs: the one that holds state.db and a qwen folder. Found by those files,
+    so no name is written into the code. Falls back to a folder that does not exist (every read then finds nothing)."""
+    try:
+        return next((d for d in sorted(Path.home().iterdir()) if (d / "state.db").is_file() and (d / "qwen").is_dir()),
+                    Path.home() / "no-chat-programs")
+    except OSError:
+        return Path.home() / "no-chat-programs"
+
+
+APP = app_home()
 
 
 def label(pid, port):
@@ -13,14 +27,14 @@ def label(pid, port):
         return ""
     home = os.path.expanduser("~"); place = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
     try:
-        mine = "Orchistrator/qwen" in open(f"/proc/{pid}/environ").read() or "Orchistrator/qwen" in args
+        mine = str(APP / "qwen") in open(f"/proc/{pid}/environ").read() or str(APP / "qwen") in args
     except OSError:
         mine = False
     if "live.py" in args or "llama-swap" in args.split(" ")[0]:
         return ""
     if re.match(r"(\S*/)?forge\b|\S*python\S* \S*/forge run", args):
         return "code review"
-    if "Orchistrator/orch.py run" in args:
+    if f"{APP / 'orch.py'} run" in args:
         return "Chat watcher"
     if re.match(r"(\S*node )?(\S*/)?pi( |$)", args):
         return f"My Qwen in {place}" if mine else f"Pi in {place}"

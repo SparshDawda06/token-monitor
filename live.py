@@ -30,11 +30,13 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import pi_context
+import who
 
 HOME = Path.home()
+APP = who.APP                                         # the chat programs' folder, found by its files
 ENGINE = "http://127.0.0.1:11500"
 SESSIONS_DIR = HOME / ".pi/agent/sessions"
-QWEN_DIR = HOME / "Orchistrator/qwen/sessions"        # My Qwen; not there on every computer
+QWEN_DIR = APP / "qwen/sessions"                      # My Qwen; not there on every computer
 SWAP_DIR = HOME / "setup/local/llama-swap"
 STATE = SWAP_DIR / "engine.json"
 PROGRESS = SWAP_DIR / "engine-progress.json"
@@ -64,6 +66,14 @@ def compact(n):
 
 def ctx_k(n):
     return "1M" if n == 1024 * K else f"{round(n / K)}k"
+
+
+def fill(n):
+    """A token count in the same units as ctx_k (1k = 1024 tokens), so "0.5k of 512k" reads as far from full,
+    where "522 of 512k" reads as over it."""
+    if n >= K * K:
+        return f"{n / (K * K):.1f}M"
+    return f"{n / K:.0f}k" if n >= 100 * K else f"{n / K:.1f}k"
 
 
 def ago(sec):
@@ -102,11 +112,33 @@ def prom(text):
 
 # ------------------------------------------------------------------ engine ----
 
+TOTALS = ("total_read", "total_cached", "total_written")                     # counts since the engine started
+ANSWER = ("ctx", "prompt", "done", "reused", "first", "written", "accept")   # figures of the latest answer
+
+
+def keep_last(new, old, same_engine):
+    """What the screen shows after one reading. A figure the engine did not report (None) is kept from the last
+    reading, but only from the same engine, so an old engine's total never shows under a new one. A reported zero
+    stays zero. While nothing runs, the latest answer's figures stay on screen until the next answer."""
+    for k in TOTALS:
+        if new[k] is None:
+            new[k] = old[k] if same_engine else None
+    if new["state"] == "idle":
+        for k in ANSWER:
+            if new[k] is None:
+                new[k] = old[k]
+    for k in ("ctx", "prompt", "done", "written"):
+        if new[k] is None:
+            new[k] = 0
+    return new
+
+
 class Live:
     """One set of figures, filled by whichever engine answers on port 11500."""
 
+    # None means "this engine did not report it this time"; a reported 0 is a real zero
     FIELDS = dict(state="offline", speed=0.0, read_speed=0.0, ctx=0, prompt=0, done=0, reused=None, first=None,
-                  written=0, accept=None, queue=0, total_read=0, total_cached=0, total_written=0)
+                  written=0, accept=None, queue=0, total_read=None, total_cached=None, total_written=None)
 
     def __init__(self, start=True):
         self.lock = threading.Lock()
@@ -140,14 +172,9 @@ class Live:
         if p.get("state") == "working" and not _alive(p.get("pid")):
             p = {}
         with self.lock:
+            same = eng == self.engine
             self.engine, self.ctx_max = eng, int(st.get("context", 0))
-            for k in ("total_read", "total_cached", "total_written"):
-                d[k] = d[k] or self.d[k]
-            # a chat stays on screen after its answer ends, so the panel does not empty between answers
-            if d["state"] == "idle":
-                for k in ("ctx", "prompt", "done", "reused", "first", "written", "accept"):
-                    d[k] = d[k] or self.d[k]
-            self.d, self.progress = d, p
+            self.d, self.progress = keep_last(d, self.d, same), p
             self.hist.append((time.time(), d["speed"], d["read_speed"]))
 
     def _rate(self, key, value):
@@ -164,22 +191,22 @@ class Live:
         s = json.loads(fetch("/slots"))
         s = s[0] if s else {}
         busy = s.get("is_processing")
-        d.update(ctx=s.get("ctx_used") or 0, prompt=s.get("prompt_tokens") or 0, done=s.get("prefill_done") or 0,
-                 reused=s.get("reused"), first=s.get("ttft_s"), written=s.get("generated") or 0)
+        d.update(ctx=s.get("ctx_used"), prompt=s.get("prompt_tokens"), done=s.get("prefill_done"),
+                 reused=s.get("reused"), first=s.get("ttft_s"), written=s.get("generated"))
         if s.get("drafts_offered"):
             d["accept"] = s["drafts_accepted"] / s["drafts_offered"]
         if not busy:
             d["state"] = "idle"
         elif s.get("state") == "prefill":
             d["state"] = "reading"
-            d["read_speed"] = self._rate(("p", s.get("started")), d["done"])
+            d["read_speed"] = self._rate(("p", s.get("started")), d["done"] or 0)
         else:
             d["state"], d["speed"] = "writing", float(s.get("tok_s") or 0)
         if n % 4 == 0:
             m = prom(fetch("/metrics", "text/plain"))
-            d.update(total_read=m.get("basalt_prompt_tokens_total", 0), queue=int(m.get("basalt_requests_waiting", 0)),
-                     total_cached=m.get("basalt_prefix_cache_hit_tokens_total", 0),
-                     total_written=m.get("basalt_generation_tokens_total", 0))
+            d.update(total_read=m.get("basalt_prompt_tokens_total"), queue=int(m.get("basalt_requests_waiting", 0)),
+                     total_cached=m.get("basalt_prefix_cache_hit_tokens_total"),
+                     total_written=m.get("basalt_generation_tokens_total"))
         else:
             d["queue"] = self.d["queue"]
 
@@ -225,16 +252,26 @@ class Live:
 
     def _machine(self):
         while True:
-            with contextlib.suppress(Exception):
-                r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total,temperature.gpu,power.draw,utilization.gpu",
-                                    "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
-                a = [float(x) for x in r.stdout.strip().split(",")]
-                mem = dict(re.findall(r"(\w+):\s+(\d+) kB", Path("/proc/meminfo").read_text()))
-                with self.lock:
-                    self.gpu = dict(zip(("used", "total", "temp", "power", "util"), a))
-                    self.ram = {"used": (int(mem["MemTotal"]) - int(mem["MemAvailable"])) / 1048576,
-                                "total": int(mem["MemTotal"]) / 1048576}
+            self._sample()
             time.sleep(3)
+
+    def _sample(self):
+        """One reading of the graphics card and of memory. Each is kept on its own: when one fails, the other still shows,
+        and the last good value of the failed one stays."""
+        gpu = ram = None
+        with contextlib.suppress(Exception):
+            r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total,temperature.gpu,power.draw,utilization.gpu",
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+            a = [float(x) for x in r.stdout.strip().split(",")]
+            gpu = dict(zip(("used", "total", "temp", "power", "util"), a))
+        with contextlib.suppress(Exception):
+            mem = dict(re.findall(r"(\w+):\s+(\d+) kB", Path("/proc/meminfo").read_text()))
+            ram = {"used": (int(mem["MemTotal"]) - int(mem["MemAvailable"])) / 1048576, "total": int(mem["MemTotal"]) / 1048576}
+        with self.lock:
+            if gpu:
+                self.gpu = gpu
+            if ram:
+                self.ram = ram
 
     def snapshot(self):
         with self.lock:
@@ -257,6 +294,12 @@ def _alive(pid):
         return True
     except (OSError, TypeError, ValueError):
         return False
+
+
+def switch_running():
+    """True while an engine switch started by qwen-engine is still working (its progress file says so)."""
+    p = read_json(PROGRESS)
+    return p.get("state") == "working" and _alive(p.get("pid"))
 
 
 # ---------------------------------------------------------------- pi usage ----
@@ -503,7 +546,7 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
     s.box(x, y, w, h, "This answer")
     lx, vx, room = x + 3, x + 16, w - 18
     used = live["ctx"] / ctx_max if ctx_max else 0
-    tail = f" {compact(live['ctx']):>6} / {ctx_k(ctx_max)} {used * 100:3.0f}%"
+    tail = f" {fill(live['ctx']):>6} / {ctx_k(ctx_max)} {used * 100:3.0f}%"
     bar = max(4, room - len(tail) - 1)
     rows = []
 
@@ -511,7 +554,7 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
         rows.append((label, value))
 
     if live["state"] == "reading" and live["prompt"]:
-        row("Reading", f"{compact(live['done'])} of {compact(live['prompt'])} tokens")
+        row("Reading", f"{fill(live['done'])} of {fill(live['prompt'])} tokens")
     elif live["reused"] is not None and live["prompt"]:
         row("Remembered", f"{live['reused'] / live['prompt'] * 100:.0f}% of the {compact(live['prompt'])} tokens sent")
     else:
@@ -522,7 +565,8 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
     row("In the queue", f"{live['queue']} waiting" if live["queue"] else "nobody waiting")
     row("Graphics", f"{gpu['used'] / K:.1f} of {gpu['total'] / K:.1f} GB  {gpu['temp']:.0f}°C  {gpu['power']:3.0f} W" if gpu else "-")
     row("Memory", f"{ram['used']:.0f} of {ram['total']:.0f} GB" if ram else "-")
-    row("Since start", (f"{compact(live['total_read'])} read, " if live["total_read"] else "") + f"{compact(live['total_written'])} written")
+    since = ([f"{compact(live['total_read'])} read"] if live["total_read"] is not None else []) +([f"{compact(live['total_written'])} written"] if live["total_written"] is not None else [])
+    row("Since start", ", ".join(since) or "-")
     s.put(lx, y + 1, "Context", "d")
     hbar(s, vx, y + 1, bar, used)
     s.put(vx + bar, y + 1, tail)
@@ -536,9 +580,10 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
         if a == "Written":
             s.area(x + 1, y + 2 + i, w - 2, 1, ["Written", b, acc], mark=(vx, y + 2 + i, len(b), 1))
         if a == "Since start":
-            c = live["total_cached"] / live["total_read"] * 100 if live["total_read"] else 0
-            s.area(x + 1, y + 2 + i, w - 2, 1, ["Since the engine started", b, f"{c:.0f}% of the text read was remembered"],
-                   mark=(vx, y + 2 + i, len(b), 1))
+            tip = ["Since the engine started", b]
+            if live["total_read"] and live["total_cached"] is not None:       # only when both counts are reported
+                tip.append(f"{live['total_cached'] / live['total_read'] * 100:.0f}% of the text read was remembered")
+            s.area(x + 1, y + 2 + i, w - 2, 1, tip, mark=(vx, y + 2 + i, len(b), 1))
 
 
 def p_chats(s, x, y, w, h, usage, ctx_max, now):
@@ -665,7 +710,7 @@ class Chooser:
 
     def __init__(self):
         self.open, self.ask, self.row, self.col, self.engines = False, False, 0, 0, []
-        self.cur, self.spots = ("", 0), []
+        self.cur, self.spots, self.note = ("", 0), [], ""
 
     def show(self):
         import importlib.machinery
@@ -682,7 +727,7 @@ class Chooser:
         self.engines, self.cur = list(mod.ENGINES.items()), mod.current()
         self.row = [k for k, _ in self.engines].index(self.cur[0])
         self.col = self.engines[self.row][1]["contexts"].index(self.cur[1]) if self.cur[1] in self.engines[self.row][1]["contexts"] else 0
-        self.open, self.ask = True, False
+        self.open, self.ask, self.note = True, False, ""
 
     def choice(self):
         k, e = self.engines[self.row]
@@ -690,13 +735,17 @@ class Chooser:
 
     def key(self, k):
         if self.ask:
-            if k == "y":
+            self.ask = False
+            if k == "y" and switch_running():
+                self.note = "A switch is already running. Wait until it finishes, then try again."
+            elif k == "y":
                 eng, ctx = self.choice()
                 subprocess.Popen([sys.executable, str(SWITCH), "set", eng, str(ctx)], start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.open = False
-            self.ask = False
-        elif k in ("esc", "e"):
+            return
+        self.note = ""
+        if k in ("esc", "e"):
             self.open = False
         elif k == "click":
             if self.at(MOUSE["x"], MOUSE["y"]):
@@ -759,6 +808,8 @@ class Chooser:
         eng, ctx = self.choice()
         if self.ask:
             t = f"Switch to {NAMES.get(eng, eng)} {ctx_k(ctx)}? y = yes, any other key = no"
+        elif self.note:
+            t = self.note
         elif (eng, ctx) == self.cur:
             t = "Point at a choice to compare, arrows or a click select, Esc closes"
         else:
@@ -772,7 +823,7 @@ _WAIT = {"at": 0.0, "n": 0}
 
 
 def waiting():
-    """How many messages wait for approval in Orchistrator. Read only, looked up every 5 seconds."""
+    """How many messages wait for approval in the chat programs. Read only, looked up every 5 seconds."""
     if time.time() - _WAIT["at"] > 5:
         _WAIT["at"] = time.time()
         try:
@@ -784,10 +835,6 @@ def waiting():
     return _WAIT["n"]
 
 
-try:
-    import who
-except ImportError:          # the monitor also works on its own
-    who = None
 _WHO = {"at": 0.0, "names": []}
 LINKS = {"o": "screen", "p": "qwen", "m": "mac", "w": "map"}      # other parts of orch, when the monitor was opened from there
 
@@ -821,10 +868,10 @@ def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     if fresh:
         s.put(1, h - 1, ("… " if prog["state"] == "working" else "") + prog.get("step", ""), "b", width=w - 2)
     else:
-        keys = "e engine   o Orchistrator   p My Qwen   m Mac   w map   q back" if os.environ.get("ORCH_HOME") else "e  engine and context     q  quit     point at a tile for details"
+        keys = "e engine   o chats   p My Qwen   m Mac   w map   q back" if os.environ.get("ORCH_HOME") else "e  engine and context     q  quit     point at a tile for details"
         s.put(1, h - 1, keys[:w - 2], "d")
         wait = waiting()
-        note = f"Orchistrator: {wait} waiting for you" if wait else ""
+        note = f"Claude chats: {wait} waiting for you" if wait else ""
         names = ", ".join(used_by())
         for more in ([f"Qwen is working for {names}"] if names else []):
             both = f"{more}   {note}".strip()
@@ -915,7 +962,7 @@ def parse_input(buf):
     return keys, buf[pos:]
 
 
-ORCH_DB = Path.home() / "Orchistrator/state.db"
+ORCH_DB = APP / "state.db"
 POINTER_HELPER = Path.home() / ".config/token-monitor/pointer-helper.json"
 
 
