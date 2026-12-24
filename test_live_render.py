@@ -64,3 +64,9 @@ for i in range(120):
     s=L.build(l,u,122,37,now=t); r=s.rows(); tot+=L.paint(r,prev,out) if prev else 0; prev=r
     txt=["".join(q) for q in s.ch]; pos.add(tuple(q.find(z) for z in("tokens a second","Written","Graphics","400","300") for q in txt if z in q))
 print(f"rows rewritten a frame {tot/119:.1f} of 37, {len(out.getvalue())/60/1024:.1f} KB/s, label layouts seen {len(pos)}")
+
+import importlib.util
+sp=importlib.util.spec_from_file_location("mouse_agent",__import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)),"mouse-agent.py")); M=importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+g=(-1502.0,70.0,12.0,24.0)      # measured in a real Terminal window: 12 x 24 cells, text starting 10 and 5 points inside
+assert [M.cell_at(x,y,g,122,37) for x,y in((-1502,70),(-1496,82),(-1490.1,93.9),(-1490,94),(-62,934),(-1503,70),(-1502,69),(-38,934),(-1502,958))]==[(0,0),(0,0),(0,0),(1,1),(120,36),(-1,-1),(-1,-1),(-1,-1),(-1,-1)]
+print("pointer cells ok")
