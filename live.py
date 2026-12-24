@@ -778,7 +778,7 @@ try:
 except ImportError:          # the monitor also works on its own
     who = None
 _WHO = {"at": 0.0, "names": []}
-LINKS = {"o": "screen", "p": "qwen", "m": "mac"}      # other parts of orch, when the monitor was opened from there
+LINKS = {"o": "screen", "p": "qwen", "m": "mac", "w": "map"}      # other parts of orch, when the monitor was opened from there
 
 
 def used_by():
@@ -810,7 +810,7 @@ def build(live, usage, w, h, chooser=None, mouse=None, now=None):
     if fresh:
         s.put(1, h - 1, ("… " if prog["state"] == "working" else "") + prog.get("step", ""), "b", width=w - 2)
     else:
-        keys = "e engine   o Orchistrator   p My Qwen   m Mac   q back" if os.environ.get("ORCH_HOME") else "e  engine and context     q  quit     point at a tile for details"
+        keys = "e engine   o Orchistrator   p My Qwen   m Mac   w map   q back" if os.environ.get("ORCH_HOME") else "e  engine and context     q  quit     point at a tile for details"
         s.put(1, h - 1, keys[:w - 2], "d")
         wait = waiting()
         note = f"Orchistrator: {wait} waiting for you" if wait else ""
