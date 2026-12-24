@@ -3,7 +3,7 @@
 token-monitor: live view of the one local model, whichever engine runs it.
 
   * speed now, context fill, waiting requests, graphics card and memory
-  * Pi chats, last 7 days by hour, last weeks by day, whole year
+  * Qwen chats (My Qwen and Pi), last 7 days by hour, last weeks by day, whole year
   * point at any tile, bar or chat for its details
   * e  change the engine or the context (calls `qwen-engine`)      q  quit
 
@@ -29,9 +29,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+import pi_context
+
 HOME = Path.home()
 ENGINE = "http://127.0.0.1:11500"
 SESSIONS_DIR = HOME / ".pi/agent/sessions"
+QWEN_DIR = HOME / "Orchistrator/qwen/sessions"        # My Qwen; not there on every computer
 SWAP_DIR = HOME / "setup/local/llama-swap"
 STATE = SWAP_DIR / "engine.json"
 PROGRESS = SWAP_DIR / "engine-progress.json"
@@ -285,8 +288,9 @@ class Bucket:
 class Usage:
     """Reads Pi's chat logs. Each file is read once, then only the part that was added."""
 
-    def __init__(self, root=SESSIONS_DIR, start=True):
-        self.root, self.lock = Path(root), threading.Lock()
+    def __init__(self, root=None, start=True):
+        self.roots, self.lock = [Path(root)] if root else [SESSIONS_DIR, QWEN_DIR], threading.Lock()
+        self.meters = {}
         self.files, self.days, self.hours, self.chats = {}, {}, {}, []
         self.scan()
         if start:
@@ -299,21 +303,25 @@ class Usage:
                 self.scan()
 
     def scan(self):
-        for p in self.root.glob("*/*.jsonl"):
+        for p in (p for root in self.roots for p in root.glob("*/*.jsonl")):
             try:
                 st = p.stat()
             except OSError:
                 continue
-            f = self.files.setdefault(str(p), {"pos": 0, "ctx": 0, "today": {}, "cwd": p.parent.name.strip("-"), "last": 0})
+            f = self.files.setdefault(str(p), {"pos": 0, "ctx": 0, "today": {}, "cwd": p.parent.name.strip("-"), "last": 0,
+                                                 "path": str(p), "mine": QWEN_DIR in p.parents})
             f["last"] = st.st_mtime
             if st.st_size > f["pos"]:
                 self._read(p, f)
         chats = {}
         for f in self.files.values():                       # newest log of each folder is the open chat
-            if f["cwd"] not in chats or f["last"] > chats[f["cwd"]]["last"]:
-                chats[f["cwd"]] = f
+            k = (f["cwd"], f["mine"])                       # My Qwen and Pi can both have a chat in one folder
+            if not f["cwd"].startswith("/tmp/") and (k not in chats or f["last"] > chats[k]["last"]):
+                chats[k] = f
+        for f in chats.values():
+            f["ctx"] = self.meters.setdefault(f["path"], pi_context.File(f["path"])).read()
         with self.lock:
-            self.chats = sorted(({"cwd": f["cwd"], "ctx": f["ctx"], "last": f["last"]} for f in chats.values()),
+            self.chats = sorted(({"cwd": f["cwd"], "ctx": f["ctx"], "last": f["last"], "mine": f["mine"]} for f in chats.values()),
                                 key=lambda c: -c["last"])
 
     def _read(self, p, f):
@@ -337,10 +345,10 @@ class Usage:
                 continue
             if a + c + w == 0:
                 continue
-            f["ctx"] = a + c + w
+            place = f["cwd"] + ("" if f["mine"] else "  (Pi)")
             with self.lock:
-                self.days.setdefault(t.date(), Bucket()).add(a, c, w, f["cwd"])
-                self.hours.setdefault((t.date(), t.hour), Bucket()).add(a, c, w, f["cwd"])
+                self.days.setdefault(t.date(), Bucket()).add(a, c, w, place)
+                self.hours.setdefault((t.date(), t.hour), Bucket()).add(a, c, w, place)
 
 
 # ------------------------------------------------------------------ screen ----
@@ -520,7 +528,7 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
     s.put(vx + bar, y + 1, tail)
     acc = f"{live['accept'] * 100:.0f}% of guessed words kept" if live["accept"] is not None else "no guesses yet"
     left = max(0, ctx_max - live["ctx"])
-    s.area(x + 1, y + 1, w - 2, 1, ["Context", f"used        {live['ctx']:,} tokens", f"still free  {left:,} tokens"],
+    s.area(x + 1, y + 1, w - 2, 1, ["Context of the latest answer, for any program", f"used        {live['ctx']:,} tokens", f"still free  {left:,} tokens", "each chat's own size is under Qwen chats"],
            mark=(vx, y + 1, 0, 0))
     for i, (a, b) in enumerate(rows[:h - 3]):
         s.put(lx, y + 2 + i, a, "d")
@@ -534,7 +542,7 @@ def p_answer(s, x, y, w, h, live, gpu, ram, ctx_max):
 
 
 def p_chats(s, x, y, w, h, usage, ctx_max, now):
-    s.box(x, y, w, h, "Pi chats")
+    s.box(x, y, w, h, "Qwen chats")
     today = date.fromtimestamp(now)
     with usage.lock:
         chats = list(usage.chats)
@@ -546,16 +554,19 @@ def p_chats(s, x, y, w, h, usage, ctx_max, now):
     for i, c in enumerate(chats[:h - 3]):
         r, live = y + 2 + i, now - c["last"] < 180
         s.put(x + 2, r, "●" if live else "○", "b" if live else "d")
-        s.put(x + 4, r, c["cwd"], "b" if live else "", width=max(4, c_ctx - x - 5))
-        pct = c["ctx"] / ctx_max * 100 if ctx_max else 0
-        s.put(c_ctx, r, f"{pct:5.0f}%")
-        s.put(c_today, r, f"{compact(where.get(c['cwd'], 0)):>7}")
+        name = c["cwd"] + ("" if c.get("mine") else "  (Pi)")
+        s.put(x + 4, r, name, "b" if live else "", width=max(4, c_ctx - x - 5))
+        full = c["ctx"]                                     # None right after a chat was shortened, until its next answer
+        pct = int(full * 100 // ctx_max) if ctx_max and full is not None else None
+        s.put(c_ctx, r, f"{pct:5d}%" if pct is not None else "     -")
+        s.put(c_today, r, f"{compact(where.get(name, 0)):>7}")
         s.put(c_last, r, f"{'live' if live else ago(now - c['last']):>9}", "b" if live else "d")
-        s.area(x + 1, r, w - 2, 1, [c["cwd"], f"chat length     {c['ctx']:,} tokens", f"window used     {pct:.0f}% of {ctx_k(ctx_max)}",
-                                   f"tokens today    {compact(where.get(c['cwd'], 0))}",
-                                   f"last activity   {datetime.fromtimestamp(c['last']):%d %b %H:%M}"], mark=(x + 4, r, len(c["cwd"]), 1))
+        s.area(x + 1, r, w - 2, 1, [c["cwd"], f"chat length     {full:,} tokens" if full is not None else "chat length     known after the next answer", f"window used     {pct}% of {ctx_k(ctx_max)}" if pct is not None else "",
+                                   "opened in       " + ("My Qwen" if c.get("mine") else "Pi"),
+                                   f"tokens today    {compact(where.get(name, 0))}",
+                                   f"last activity   {datetime.fromtimestamp(c['last']):%d %b %H:%M}"], mark=(x + 4, r, len(name), 1))
     if not chats:
-        s.put(x + 3, y + 2, "No Pi chats found", "d")
+        s.put(x + 3, y + 2, "No chats found", "d")
 
 
 def p_week(s, x, y, w, h, usage, now):
