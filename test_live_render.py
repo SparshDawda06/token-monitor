@@ -23,6 +23,21 @@ s=L.build(mk(),u,122,37); seen=0
 for x,y,w,h,tip,m in s.hot:
     if callable(tip): assert s.ch[m[1]+m[3]-1][m[0]] in "░▒▓█▁▂▃▄▅▆▇·" ,(m,s.ch[m[1]][m[0]]); seen+=1
 print("hover areas on real tiles",seen)
+# 2a. no text is ever drawn over other text, at any size or state (this caught the totals added on 24 Dec 2026)
+_put=L.Screen.put
+def strict(self,x,y,text,style="",width=None):
+    if width is not None: text=text[:width-1]+"…" if len(text)>width>0 else text
+    for i,ch in enumerate(text):
+        if ch!=" " and 0<=y<self.h:
+            assert 0<=x+i<self.w,("off the edge",self.w,self.h,text); old=self.ch[y][x+i]
+            assert old in " ─" or ch in "╭╮╰╯│─" and old==ch,("drawn over",old,text,self.w,self.h)
+    _put(self,x,y,text,style)
+L.Screen.put=strict
+for W1 in(200,160,123,122,110,100,96,80,70,60):
+    for H1 in(50,45,37,36,30,24):
+        for eng in("basalt","extensa","llamacpp"):
+            for hour in(0,7,13,20,23): L.build(mk("writing",eng=eng),u,W1,H1,now=D.datetime(2026,12,24,hour,13).timestamp())
+L.Screen.put=_put; print("no text over text")
 # 2b. a hover box never covers what it explains, and says so for every area at your usual window size
 n=0
 for W1,H1 in((122,37),(160,45),(80,60)):
