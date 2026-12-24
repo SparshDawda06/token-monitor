@@ -2,6 +2,31 @@
 
 Unified real-time monitoring for the AI workspace — tracks token usage, context utilization, transcription progress, and system health.
 
+## Live monitor of the local model (`live.py`)
+
+Live terminal view of the one local model (`qwen4`), whichever engine runs it.
+
+    python3 live.py
+
+| Key | What it does |
+|---|---|
+| `e` | choose the engine (Basalt, extensa, llama.cpp) and the context; asks before switching |
+| `q` | quit |
+| point at a tile, bar or chat | shows its details for as long as the pointer stays there |
+
+Panels: speed now, this answer (context, wait, queue, graphics card, memory), Pi chats, last 7 days by hour,
+tokens a day, this year. Plain bold, dim and reverse text only, no colours.
+
+The box shows, for each choice, the measured writing speed, the first wait in a new chat and in a full chat, and the wait when coming back from another chat. Point at a choice to compare it, click or use the arrows to select it. The figures live in `ENGINES` in `qwen-engine`.
+
+The same switch works from any terminal: `qwen-engine` shows the choices, `qwen-engine set extensa 512k` switches.
+It waits for the current answer, checks thinking, pictures and tools, updates Pi and OpenCode, and goes back by
+itself if something fails.
+
+Tests: `python3 test_live_render.py` (sizes, hover, steadiness) and `python3 test_live_terminal.py` (real terminal).
+
+It needs Linux, Python 3.10 and `qwen-engine` for switching. In macOS Terminal, pointer moves come from an optional helper command in `~/.config/token-monitor/pointer-helper.json`, which is private and not part of this repository.
+
 ## The four scripts
 
 | Script | What it shows |
